@@ -1,0 +1,56 @@
+# ---------------------------------------------------------------------------
+# backend/.dockerignore
+#
+# CRITICAL, NOT OPTIMISATION.
+#
+# `backend/Dockerfile:35` runs `COPY . .` with build context `./backend`
+# (docker-compose.yml:39, .github/workflows/ci.yml:165). Without this file the
+# build context uploads AND the image layer permanently contains:
+#
+#   .env                       real APP_KEY + WALLET_ADDRESS_ENCRYPTION_KEY
+#   storage/oauth-private.key Passport signing key
+#   storage/oauth-public.key
+#   storage/logs/laravel.log  108K of runtime logs
+#   database/database.sqlite  192K of a real dev database
+#   vendor/                   97M of packages built for the WRONG platform
+#   node_modules/
+#
+# The CI job at .github/workflows/ci.yml:162-170 PUSHES that image to
+# ghcr.io. Anything in this file is never uploaded to the builder and never
+# enters a layer. Delete this file and you publish a signing key.
+# ---------------------------------------------------------------------------
+
+# --- Secrets (must never enter an image layer) ---
+.env
+.env.*
+!.env.example
+/storage/*.key
+/auth.json
+
+# --- Local state / data ---
+/database/*.sqlite*
+/storage/logs/*
+/storage/framework/cache/*
+/storage/framework/sessions/*
+/storage/framework/views/*
+/storage/framework/testing/*
+/bootstrap/cache/*.php
+
+# --- Installed by composer inside the image, never from the host ---
+/vendor
+/node_modules
+
+# --- Build outputs & editor cruft ---
+/public/build
+/public/hot
+/public/storage
+/.phpunit.cache
+/.phpunit.result.cache
+/.git
+/.gitignore
+/.editorconfig
+/.idea
+/.vscode
+*.log
+*.md
+!README.md

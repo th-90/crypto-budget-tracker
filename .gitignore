@@ -1,0 +1,156 @@
+# ===========================================================================
+# Crypto Budget Tracker — root .gitignore
+#
+# project-docs/SESSION_NOTES.md:47  "Do NOT commit `.env` or any secrets to git"
+# project-docs/SESSION_NOTES.md:144 "Secrets in GitHub Environments (not repo)"
+#
+# There were nested .gitignore files (backend/.gitignore,
+# backend/database/.gitignore, backend/storage/logs/.gitignore,
+# frontend/react/.gitignore) but NO repository and NO root file, so nothing
+# enforced the rule and the ignored set was invisible to a reviewer. This file
+# re-anchors every one of those paths at the root so the exclusion is provable
+# from one place, and adds the paths the nested files never covered
+# (root .env for docker compose, IDE, OS, CI artefacts).
+#
+# Every entry below cites the file it protects.
+# ===========================================================================
+
+# ---------------------------------------------------------------------------
+# 1. SECRETS — highest severity, first.
+# ---------------------------------------------------------------------------
+
+# backend/.env — contains a real APP_KEY and WALLET_ADDRESS_ENCRYPTION_KEY
+# (backend/.env:3, backend/.env:87) and a Passport client secret hash
+# (backend/.env:71). Also covers .env.local, .env.production, .env.staging.
+.env
+.env.*
+!.env.example
+
+# ROOT .env — holds POSTGRES_PASSWORD / DB_PASSWORD / APP_KEY for
+# `docker compose` (docker-compose.yml). Distinct from backend/.env.
+/.env
+
+# Laravel Passport signing keys. backend/.gitignore covers /storage/*.key;
+# anchored again here so the keys can never be re-added from a subdirectory.
+/backend/storage/*.key
+/backend/storage/oauth-private.key
+/backend/storage/oauth-public.key
+
+# Laravel Sail / composer auth tokens (private GitHub repos, Packagist).
+/backend/auth.json
+
+# ---------------------------------------------------------------------------
+# 2. DEPENDENCIES — installed by `composer install` / `npm ci`, not source.
+# ---------------------------------------------------------------------------
+/backend/vendor/
+/backend/node_modules/
+/frontend/react/node_modules/
+/frontend/*/node_modules/          # future frontend/ionic-react (AGENTS.md)
+/frontend/*/dist/
+/frontend/react/dist/
+
+# ---------------------------------------------------------------------------
+# 3. LOCAL DATABASES
+# ---------------------------------------------------------------------------
+
+# backend/database/database.sqlite — 192K real dev data (verified by `du -sh`).
+# backend/database/.gitignore already has `*.sqlite*`; anchored here too.
+/backend/database/*.sqlite
+/backend/database/*.sqlite-journal
+/backend/database/*.sqlite-wal
+/backend/database/*.sqlite-shm
+/backend/database/*.db
+
+# ---------------------------------------------------------------------------
+# 4. RUNTIME WRITABLE STATE
+# ---------------------------------------------------------------------------
+# Keep the .gitignore files themselves (Laravel convention: they are what makes
+# the directories survive a fresh clone), ignore everything else.
+
+# Logs — backend/storage/logs/laravel.log is 108K and grows without bound.
+/backend/storage/logs/*
+!/backend/storage/logs/.gitignore
+
+# Framework caches
+/backend/storage/framework/cache/*
+!/backend/storage/framework/cache/.gitignore
+/backend/storage/framework/cache/data/*
+!/backend/storage/framework/cache/data/.gitignore
+/backend/storage/framework/sessions/*
+!/backend/storage/framework/sessions/.gitignore
+/backend/storage/framework/views/*
+!/backend/storage/framework/views/.gitignore
+/backend/storage/framework/testing/*
+!/backend/storage/framework/testing/.gitignore
+
+# Compiled/config caches
+/backend/bootstrap/cache/*
+!/backend/bootstrap/cache/.gitignore
+
+# App-level uploaded/derived files
+/backend/storage/app/*
+!/backend/storage/app/.gitignore
+!/backend/storage/app/private/
+/backend/storage/app/private/*
+!/backend/storage/app/private/.gitignore
+/backend/storage/app/public/*
+!/backend/storage/app/public/.gitignore
+
+# Laravel pail log stream
+/backend/storage/pail/
+
+# ---------------------------------------------------------------------------
+# 5. FRONTEND BUILD ARTEFACTS
+# ---------------------------------------------------------------------------
+# backend/ has its own Vite config (backend/vite.config.js) and package.json;
+# its output lands in backend/public/build and is a build artefact, not source.
+/backend/public/build/
+/backend/public/hot
+/backend/public/storage
+/backend/public/storage/*
+!/backend/public/storage/.gitignore
+
+# Sentry / upload maps
+*.map
+
+# ---------------------------------------------------------------------------
+# 6. TEST + TOOL CACHES
+# ---------------------------------------------------------------------------
+/backend/.phpunit.cache/
+/backend/.phpunit.result.cache
+/backend/.php-cs-fixer.cache
+/backend/pint.cache
+/backend/tests/Pest.php.bak
+*.bak
+*.orig
+*.rej
+
+# ---------------------------------------------------------------------------
+# 7. OS / EDITOR
+# ---------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.atom/
+
+# ---------------------------------------------------------------------------
+# 8. CI + LOCAL TOOLING ARTEFACTS
+# ---------------------------------------------------------------------------
+# PHPStan / Rector / infection (SKILLS.md documents mutation testing)
+/backend/.phpunit.result.cache
+/backend/build/
+/backend/storage/app/mutation-cache/
+
+# Local container overrides — never commit a real override
+docker-compose.override.yml
+/docker-compose.prod.yml
+
+# Local scratch
+*.log
+/tmp/
+/tmp.*

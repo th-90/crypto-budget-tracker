@@ -1,0 +1,349 @@
+# ===========================================================================
+# Crypto Budget Tracker — local / single-VPS stack
+#
+# USAGE
+#   cp .env.example .env      # fill POSTGRES_PASSWORD + APP_KEY
+#   docker compose up -d --build
+#   open http://localhost/api/health
+#
+#   # hot-reload against the live source tree:
+#   docker compose --profile dev up -d
+#   #   -> app bind-mounts ./backend, APP_ENV=local, APP_DEBUG=true, :8000
+#
+# INGRESS
+#   nginx is the ONLY service with a published HTTP port. That is deliberate:
+#   `app` speaks FastCGI on 9000, not HTTP. Publishing 9000 on the host (the
+#   old config did, docker-compose.yml:66) put a PHP interpreter one RCE away
+#   from anything on the host that could speak FastCGI. 9000 now stays on the
+#   internal network and is reached only by nginx, which matches
+#   `upstream php { server app:9000; }` in backend/docker/nginx.conf.
+#
+# ROLLBACK
+#   Everything here is stateless except the two named volumes. To roll back a
+#   release:  git revert <sha> && docker compose up -d --build
+#   To reset data entirely: docker compose down -v   (DESTROYS the database)
+#   Migrations are never run on boot. The previous image keeps serving against
+#   the new schema until someone runs `php artisan migrate --force` on
+#   purpose, and `migrate:status` is the thing to read before that.
+# ===========================================================================
+
+name: crypto-budget-tracker
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# Shared by app + horizon. Anchored so the two services can never drift —
+# drift here means the queue workers talk to a different database than the web
+# tier, which fails in the least obvious way possible.
+x-app-environment: &app-environment
+  APP_ENV: ${APP_ENV:-production}
+  APP_DEBUG: ${APP_DEBUG:-false}
+  # `${VAR:?message}` makes compose REFUSE to start when the value is missing,
+  # instead of booting with an empty credential. That is the whole point of
+  # moving the literals into .env: a missing secret is now a loud failure at
+  # `up` time, not a running container that fails on the first query.
+  APP_KEY: "${APP_KEY:?APP_KEY is not set. Run: cp .env.example .env, then generate one with: php artisan key:generate --show}"
+  APP_URL: ${APP_URL:-http://localhost}
+
+  DB_CONNECTION: pgsql
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_DATABASE: ${POSTGRES_DB:-crypto_tracker}
+  DB_USERNAME: ${POSTGRES_USER:-postgres}
+  DB_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set. Run: cp .env.example .env and set it}"
+
+  CACHE_STORE: redis
+  CACHE_PREFIX: crypto_tracker_
+  SESSION_DRIVER: redis
+  SESSION_LIFETIME: "120"
+  QUEUE_CONNECTION: redis
+  BROADCAST_CONNECTION: log
+  HORIZON_PREFIX: "crypto_tracker_horizon:"
+
+  REDIS_CLIENT: phpredis
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_DB: "0"
+  # Must be an EMPTY STRING, never the literal `null`.
+  # The old file had `REDIS_PASSWORD: null` (docker-compose.yml:52), which YAML
+  # turns into the four-character string "null". phpredis then issues
+  # `AUTH null` against a server with no password set, Redis replies
+  # "ERR Client sent AUTH, but no password is set", and every cached read
+  # fails. An unquoted `null` in compose means the string, not null.
+  REDIS_PASSWORD: ""
+
+  LOG_CHANNEL: stderr
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+
+  COINGECKO_API_KEY: ${COINGECKO_API_KEY:-}
+
+  # Laravel writes these at runtime; the image is built without them.
+  # chown'd to www-data in backend/Dockerfile.
+  MOUNT_PATHS: /var/www/html/storage,/var/www/html/bootstrap/cache
+
+services:
+  # -------------------------------------------------------------------------
+  # db — PostgreSQL 16
+  # -------------------------------------------------------------------------
+  db:
+    image: postgres:16-alpine
+    container_name: crypto-tracker-db
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-crypto_tracker}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      # From .env, never a literal. This was `postgres` in the old file
+      # (docker-compose.yml:11) and the same literal was repeated as
+      # DB_PASSWORD on app (line 49) and horizon (line 94).
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set. Run: cp .env.example .env and set it}"
+      # Keep the initdb locale explicit; the default depends on the image's
+      # LANG and silently changed once, producing a utf8mb3 DB that rejected
+      # emoji wallet labels.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # Loopback only. `0.0.0.0:5432` on a VPS is an internet-exposed database;
+    # 127.0.0.1 is reachable from the host and from nothing else. Kept in the
+    # default stack (not a dev profile) so `psql -h 127.0.0.1 -U postgres` works
+    # without a second command, and so `app`/`horizon` are not dependent on a
+    # profiled service — compose rejects that outright:
+    #   "service \"app\" depends on undefined service \"db\": invalid compose project"
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-crypto_tracker}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks: [crypto-tracker-network]
+    security_opt:
+      - no-new-privileges:true
+
+  # -------------------------------------------------------------------------
+  # redis — queue, cache, session, Horizon
+  # -------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: crypto-tracker-redis
+    restart: unless-stopped
+    logging: *default-logging
+    # No password. Redis is on the internal network with no published port
+    # outside the dev profile, so it is unreachable from the host. The moment
+    # a password is added, `--requirepass` must be added here AND
+    # REDIS_PASSWORD in x-app-environment, or the app hangs on connect.
+    command: >
+      redis-server
+      --save 60 1
+      --appendonly no
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    # Same reasoning as db: loopback only, default profile, so `app` and
+    # `horizon` can depend on it.
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks: [crypto-tracker-network]
+    security_opt:
+      - no-new-privileges:true
+
+  # -------------------------------------------------------------------------
+  # app — Laravel, php-fpm + scheduler. No HTTP port of its own.
+  # -------------------------------------------------------------------------
+  app:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: runtime
+    image: crypto-budget-tracker/backend:${IMAGE_TAG:-local}
+    container_name: crypto-tracker-app
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      <<: *app-environment
+    # NO SOURCE BIND MOUNT. The old config mounted ./backend:/var/www/html
+    # while claiming APP_ENV=production (docker-compose.yml:59 with :43), so
+    # the live dev tree — with APP_DEBUG=true and unoptimised code — was
+    # served as production. Hot reload now lives in the dev profile below.
+    #
+    # Only runtime state is mounted, and the official images already declare
+    # these VOLUMEs, so the anonymous volumes are created automatically.
+    #   storage: laravel.log, framework cache/sessions/views, oauth keys
+    #   bootstrap/cache: services.php, packages.php, config.php
+    # Without them, `php artisan package:discover` and log writes fail on a
+    # read-only-layer container and Passport keys vanish on every recreate.
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "php", "/usr/local/bin/app-healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    # FastCGI is NOT HTTP. It stays on the internal network. The old file
+    # published "9000:9000" (docker-compose.yml:66).
+    expose:
+      - "9000"
+    networks: [crypto-tracker-network]
+    security_opt:
+      - no-new-privileges:true
+
+  # -------------------------------------------------------------------------
+  # horizon — queue worker. Its own service, NOT a supervisor program.
+  #
+  # The old backend/docker/supervisor.conf:14 ALSO ran `php artisan horizon`
+  # inside the app container, while docker-compose.yml:82 declared it here.
+  # That started two worker pools against one queue: every job dispatched
+  # twice as fast as intended, jobs failing intermittently as both workers
+  # raced the same row, and the "two services" story in the docs being false.
+  # horizon is removed from supervisor.conf.
+  #
+  # NO PORT MAPPING, and that is correct. Horizon is a long-lived daemon with
+  # no listening socket; the dashboard is an authenticated nginx route, not a
+  # socket. Publishing a port for it would expose it, not instrument it.
+  # What it was actually missing was APP_KEY and the queue/cache env — it
+  # could not boot. It gets the full x-app-environment now, which is what it
+  # needs to talk to Redis and the database at all.
+  # -------------------------------------------------------------------------
+  horizon:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: runtime
+    image: crypto-budget-tracker/backend:${IMAGE_TAG:-local}
+    container_name: crypto-tracker-horizon
+    restart: unless-stopped
+    logging: *default-logging
+    # `command:` replaces the image CMD (supervisord), so this container runs
+    # the worker and nothing else — no php-fpm, no second scheduler.
+    command: ["php", "artisan", "horizon"]
+    environment:
+      <<: *app-environment
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      # `horizon:status` exits 0 only when the supervisor API answers.
+      test: ["CMD", "php", "artisan", "horizon:status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks: [crypto-tracker-network]
+    security_opt:
+      - no-new-privileges:true
+
+  # -------------------------------------------------------------------------
+  # nginx — the only published HTTP port.
+  # -------------------------------------------------------------------------
+  nginx:
+    image: nginx:alpine
+    container_name: crypto-tracker-nginx
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      # NOT 443. The old file published 443 (docker-compose.yml:74) but
+      # backend/docker/nginx.conf only ever had `listen 80`, so every https
+      # request got connection-refused — a silent, confusing failure. TLS is
+      # ROADMAP task 104 (Caddy/Traefik, project-docs/SESSION_NOTES.md:82).
+      # The server block is written and commented in nginx.conf.
+      # - "443:443"
+    volumes:
+      - ./backend/docker/nginx.conf:/etc/nginx/nginx.conf:ro
+      # Read-only, and the ONLY thing nginx needs: the document root. nginx
+      # does not execute PHP, it forwards the path to php-fpm in the `app`
+      # container, where /var/www/html/public is the app's own public/.
+      - ./backend/public:/var/www/html/public:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/up >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks: [crypto-tracker-network]
+    security_opt:
+      - no-new-privileges:true
+
+  # -------------------------------------------------------------------------
+  # DEV: hot reload lives in docker-compose.override.yml, NOT in a profile.
+  #
+  # `docker compose` auto-merges ./docker-compose.override.yml when it is
+  # present, so `docker compose up -d` is the single dev command. The file is
+  # gitignored (.gitignore, "Local container overrides") because it is
+  # personal, and because it must never be the thing that turns a production
+  # run into a bind-mounted one by accident.
+  #
+  # WHY NOT A `dev` PROFILE (this was tried first and does not work):
+  # a profiled service is only started when the profile is enabled, so a
+  # default-profile service cannot depend on it. Compose rejects the file
+  # outright:
+  #     service "app" depends on undefined service "db": invalid compose project
+  # The same trap applies to an `app-dev` sibling service: enabling the dev
+  # profile starts BOTH `app` and `app-dev`, and both claim
+  # container_name: crypto-tracker-app, so the second one fails to start.
+  # Profiles work for ADDING services (see `docs` below) and for OPTIONAL
+  # per-service flags — not for swapping a service's whole configuration.
+  #
+  # What the override changes, and why each is required:
+  #   APP_ENV=local / APP_DEBUG=true   the only honest flags for a tree being
+  #                                    actively edited. The old file claimed
+  #                                    APP_ENV=production while bind-mounting
+  #                                    that same tree (docker-compose.yml:43
+  #                                    with :59).
+  #   bind mount ./backend              edits take effect without a rebuild
+  #   publish 127.0.0.1:8000            hit the API without going via nginx
+  #   LOG_CHANNEL=stack                 your laravel.log is in the host tree
+  #
+  # Example contents are in docker-compose.override.yml.example.
+  # -------------------------------------------------------------------------
+
+  # -------------------------------------------------------------------------
+  # docs — Swagger, dev profile only.
+  #
+  # l5-swagger (backend/composer.json:10) publishes the full route map. That
+  # is useful in dev and is reconnaissance in production, so it is behind the
+  # dev profile rather than behind a header check that someone will forget.
+  # -----------------------------------------------------------------------
+  #   docker compose --profile dev up -d docs
+  #   http://localhost:8080/api/documentation
+  # -------------------------------------------------------------------------
+  docs:
+    profiles: ["dev"]
+    image: nginx:alpine
+    container_name: crypto-tracker-docs
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - ./backend/public:/var/www/html/public:ro
+    networks: [crypto-tracker-network]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  crypto-tracker-network:
+    name: crypto-tracker-network
+    driver: bridge

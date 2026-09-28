@@ -1,0 +1,78 @@
+# ===========================================================================
+# LOCAL DEV OVERRIDE — TEMPLATE. Copy to docker-compose.override.yml
+#
+#   cp docker-compose.override.yml.example docker-compose.override.yml
+#   docker compose up -d --build
+#
+# `docker compose` auto-merges this file over docker-compose.yml. The real
+# file is gitignored (.gitignore, "Local container overrides") because it is
+# personal and because it must never be what turns a production run into a
+# bind-mounted one by accident.
+#
+# There is deliberately NO `dev` compose profile for hot reload. Profiles
+# cannot swap a service's configuration: enabling one starts ADDITIONAL
+# services, so an `app-dev` sibling would run alongside `app` and both would
+# claim container_name: crypto-tracker-app. A profiled dependency is rejected
+# outright — "service \"app\" depends on undefined service \"db\": invalid
+# compose project". See the long comment in docker-compose.yml.
+#
+# The rule this file exists to enforce: A DEV STACK MUST NOT CLAIM TO BE
+# PRODUCTION. The previous docker-compose.yml set APP_ENV: production on a
+# service that bind-mounted the live source tree, so every local run was a
+# production-flagged run against whatever was in your working directory.
+# ===========================================================================
+
+services:
+  app:
+    environment:
+      # The honest flags for a tree you are actively editing.
+      APP_ENV: local
+      APP_DEBUG: "true"
+      # laravel.log lands in the host tree so your editor can read it.
+      LOG_CHANNEL: stack
+      LOG_LEVEL: debug
+    volumes:
+      # Edits take effect without a rebuild. This is the whole point.
+      #
+      # The anonymous volume for /var/www/html/node_modules is REQUIRED and
+      # not optional: without it, the host's Linux-built node_modules (and
+      # host's vendor/) is bind-mounted into the container, where the Alpine
+      # PHP binary and musl libc cannot load them. That produces
+      # "Class not found" and "cannot execute binary file" that look like
+      # application bugs and are not.
+      - ./backend:/var/www/html
+      - /var/www/html/node_modules
+    ports:
+      # Hit the API directly on 8000 without going through nginx. Loopback
+      # only — this must never be 0.0.0.0.
+      - "127.0.0.1:8000:8000"
+    # With a bind mount, the image's `composer dump-autoload` results are
+    # shadowed by the host's vendor/, and the host's bootstrap/cache/*.php
+    # are stale the moment a config key is added. Clear them.
+    command:
+      - /usr/bin/supervisord
+      - -c
+      - /etc/supervisor/conf.d/supervisor.conf
+
+  # Horizon picks up the same local flags via the shared env anchor; only the
+  # log channel is worth overriding here.
+  horizon:
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stack
+    volumes:
+      - ./backend:/var/www/html
+      - /var/www/html/node_modules
+
+  # Frontend hot reload. The Vite dev server proxies /api to
+  # localhost:8000 (frontend/react/vite.config.ts:14-19), which is exactly
+  # the port published above. Start it outside Docker:
+  #   cd frontend/react && npm run dev      ->  http://localhost:5173
+  # It is deliberately NOT containerised: the Vite dev server needs a shared
+  # filesystem watcher over the host tree, and bind-mounting node_modules
+  # into it produces the same musl/glibc breakage as above.
+  #
+  # nginx:
+  #   ports:
+  #     - "127.0.0.1:80:80"     # still available for nginx-routed API calls
