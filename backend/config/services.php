@@ -35,4 +35,9 @@ return [
         ],
     ],
 
+    'taostats' => [
+        'api_key' => env('TAOSTATS_API_KEY'),
+        'base_url' => 'https://api.taostats.io/api',
+    ],
+
 ];

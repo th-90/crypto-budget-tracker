@@ -33,6 +33,12 @@ export function RegisterPage() {
     formState: { errors },
   } = useForm<RegisterForm>({
     resolver: zodResolver(registerSchema),
+    defaultValues: {
+      name: '',
+      email: '',
+      password: '',
+      passwordConfirm: '',
+    },
   })
 
   const password = watch('password')
@@ -52,6 +58,7 @@ export function RegisterPage() {
   }
 
   const getPasswordStrength = (pwd: string) => {
+    if (!pwd) return 0
     let strength = 0
     if (pwd.length >= 8) strength++
     if (/[A-Z]/.test(pwd)) strength++

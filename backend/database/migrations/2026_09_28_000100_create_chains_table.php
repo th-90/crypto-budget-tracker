@@ -44,6 +44,16 @@ return new class extends Migration
             //   xrp     -> case-SENSITIVE (base58check), hash verbatim
             // enum() compiles to a real CHECK in CREATE TABLE on BOTH pgsql
             // and sqlite, so the allowed values are enforced by the database.
+            //
+            // !! TRAP: 'bech32' is NOT sufficient on its own. Bitcoin is seeded
+            // as bech32 but its regex also accepts P2PKH (1...) and P2SH
+            // (3...), which are BASE58 and case-SENSITIVE. A hasher that keys
+            // normalisation off this column alone will lowercase them and
+            // collide two different addresses onto one fingerprint (reproduced:
+            // 3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy and 3j98t1wpEZ73CNmQviecrnyiWrnqRhWNLy
+            //  produce the identical hmac). Normalise on the address SHAPE, not
+            // on the chain: lowercase only a bc1... prefix, hash the rest
+            // verbatim. See ChainSeeder.php for the full reproduction.
             $table->enum('address_format', ['evm', 'hex', 'base58', 'bech32', 'xrp']);
 
             // PCRE pattern, anchored (^...$). All seven seeded patterns are
@@ -51,6 +61,13 @@ return new class extends Migration
             // backtracking (ReDoS) if an admin edits this column.
             // NOT applied in SQL: PostgreSQL's ~ is POSIX ERE, not PCRE.
             // Applied in PHP with preg_match() only.
+            //
+            // !! TRAP: the stored value is a BARE pattern with no delimiters.
+            // preg_match() requires them. `preg_match($chain->address_regex, $a)`
+            // emits "preg_match(): No ending delimiter" and returns false, so
+            // EVERY address would be rejected. Callers must wrap it:
+            //     preg_match('~' . $chain->address_regex . '~', $address)
+            // Verified: the raw call warns and returns 0 for all 7 chains.
             $table->text('address_regex');
 
             // CoinGecko platform slug (e.g. "binance-smart-chain"). This is the

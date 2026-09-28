@@ -106,6 +106,16 @@ return new class extends Migration
             $table->string('chain_id', 32);
 
             $table->text('address_encrypted');
+
+            // The 64 is ENFORCED ON POSTGRESQL AND SILENTLY IGNORED ON SQLITE.
+            // Verified on both drivers against this exact schema:
+            //   pgsql : inserting a 65-char value -> SQLSTATE 22001,
+            //           "value too long for type character varying(64)"
+            //   sqlite: the same 65-char value is ACCEPTED and STORED (the
+            //           column is emitted as a bare `varchar`, no length).
+            // So a length bug in the hasher passes in dev and 500s in prod.
+            // Always write hex-lowercase, exactly 64 chars:
+            //     hash_hmac('sha256', ...) returns 64 lowercase hex chars.
             $table->string('address_hmac', 64);
 
             $table->string('label', 64)->nullable();

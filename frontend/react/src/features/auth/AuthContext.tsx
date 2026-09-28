@@ -47,8 +47,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!token) return
     try {
       const response = await api.get('/auth/me')
-      setUser(response.data.data)
-      localStorage.setItem(USER_KEY, JSON.stringify(response.data.data))
+      // Laravel returns the user object directly (no { data: {...} } wrapper)
+      const userData = response.data.data ?? response.data
+      setUser(userData)
+      localStorage.setItem(USER_KEY, JSON.stringify(userData))
     } catch {
       logout()
     }
@@ -67,22 +69,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (email: string, password: string) => {
     const response = await api.post('/auth/login', { email, password })
-    const { access_token, user: userData } = response.data.data
-    setToken(access_token)
+    const { token: accessToken, user: userData } = response.data
+    setToken(accessToken)
     setUser(userData)
-    localStorage.setItem(TOKEN_KEY, access_token)
+    localStorage.setItem(TOKEN_KEY, accessToken)
     localStorage.setItem(USER_KEY, JSON.stringify(userData))
-    api.defaults.headers.common['Authorization'] = `Bearer ${access_token}`
+    api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`
   }
 
   const register = async (email: string, password: string, name: string) => {
     const response = await api.post('/auth/register', { email, password, name })
-    const { access_token, user: userData } = response.data.data
-    setToken(access_token)
+    const { token: accessToken, user: userData } = response.data
+    setToken(accessToken)
     setUser(userData)
-    localStorage.setItem(TOKEN_KEY, access_token)
+    localStorage.setItem(TOKEN_KEY, accessToken)
     localStorage.setItem(USER_KEY, JSON.stringify(userData))
-    api.defaults.headers.common['Authorization'] = `Bearer ${access_token}`
+    api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`
   }
 
   const logout = async () => {
@@ -105,12 +107,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const verifyMagicLink = async (magicToken: string) => {
     const response = await api.get(`/auth/verify-magic-link?token=${magicToken}`)
-    const { access_token, user: userData } = response.data.data
-    setToken(access_token)
+    const { token: accessToken, user: userData } = response.data
+    setToken(accessToken)
     setUser(userData)
-    localStorage.setItem(TOKEN_KEY, access_token)
+    localStorage.setItem(TOKEN_KEY, accessToken)
     localStorage.setItem(USER_KEY, JSON.stringify(userData))
-    api.defaults.headers.common['Authorization'] = `Bearer ${access_token}`
+    api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`
   }
 
   return (
