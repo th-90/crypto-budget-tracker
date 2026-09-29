@@ -18,6 +18,8 @@ When the user requests an edit to one version, **ask whether it should apply to 
 ## Specialist agents (`.opencode/agent/`)
 Switch to one of these when a task needs a particular lens rather than the default generalist. Each is `mode: all`, so it can be selected directly from the agent switcher **or** invoked as a subagent (`@name`) to get a second opinion mid-task. Their `description` is what drives auto-selection, so they can also be picked without being named.
 
+The team is organised into nine departments. This table is the routing index; the org chart, the standard cross-team flows, and the handoff protocol are in [`/home/admin/AGY/.opencode/TEAM.md`](/home/admin/AGY/.opencode/TEAM.md), and the handoff format is in [`HANDOFF_TEMPLATE.md`](/home/admin/AGY/.opencode/HANDOFF_TEMPLATE.md). When work crosses a department boundary, write a handoff — do not leave it in conversation. The same rule applies to a session boundary: the `HANDOFF-<date>.md` in this folder is what lets the next session resume without reconstructing state.
+
 | Agent | Lens | Edits | Reach for it when |
 |---|---|---|---|
 | `assistant` | Front door; owns the task and routes it | yes | Your default. Start here, and when a request spans disciplines or you do not know which specialist owns it |
@@ -25,14 +27,20 @@ Switch to one of these when a task needs a particular lens rather than the defau
 | `senior-dev` | Design and judgement | yes | "how should we build this", refactors, approach choices, judging whether a change is too big or too small |
 | `api-designer` | Contracts | yes | Endpoints, REST/GraphQL shape, error formats, versioning, pagination, idempotency, breaking changes |
 | `frontend-engineer` | UI, state, a11y | yes | Components, state management, form and validation UX, accessibility, responsive layout, render cost |
+| `blockchain-engineer` | Chain and token correctness | yes | Chains, wallets, tokens, balances, decimals, RPC calls, address validation, block scanning, multi-chain, price feeds, sync |
+| `backend-engineer` | Server-side logic | yes | Endpoints, controllers, authorization and ownership, input validation, transactions, background jobs and queues, rate limiting, error-message leakage, server-side bugs |
 | `data-engineer` | Schema and integrity | yes | Schema design, migrations, indexes, constraints, backfills, data cleanup, slow queries |
 | `devops-engineer` | Delivery and infrastructure | yes | CI/CD, Docker, deploys, environments, secret management, observability, rollback, release safety |
 | `debugger` | Root cause | yes | Something is broken, failing, or behaving unexpectedly. Reproduces first, never shotgun-fixes |
 | `qa-tester` | Adversarial testing | yes | Writing/reviewing tests, edge cases, coverage gaps. Proves tests can fail; hunts vacuous assertions |
+| `accessibility-specialist` | WCAG conformance | yes | Accessibility audits, screen reader support, keyboard navigation, focus management, ARIA correctness, contrast, form labelling |
 | `security-expert` | Threat modelling | ask | Auth, authorisation, IDOR, input validation, secrets, PII, rate limits, injection. Stop-and-flag |
 | `code-reviewer` | Diff review | **deny** | Reviewing a change. Read-only by design so the review stays independent of the author |
 | `perf-engineer` | Cost measurement | yes | Slow pages, N+1, indexes, bundle size, render cost. Measures before and after |
 | `docs-writer` | Truthful documentation | yes | READMEs, API docs, ADRs, runbooks, changelogs, and docs that have drifted from the code |
+| `ux-designer` | Visual design, design systems | yes | Design tokens, component library specs, brand consistency, user flow critique, accessibility aesthetics |
+| `mobile-engineer` | Native mobile, Capacitor | yes | iOS/Android native, push notifications, deep links, offline-first, App Store/Play Console, secure storage |
+| `ml-engineer` | ML/LLM, RAG, prompts | yes | Model selection, RAG, prompt engineering, eval, fine-tuning, guardrails, cost optimization, semantic search |
 
 Reviewers are intentionally read-only (`code-reviewer` denied, `security-expert` and `product-analyst` ask) — an auditor that silently patches what it reviews has destroyed the independent signal it exists to provide. To act on a finding, switch back to the default agent.
 

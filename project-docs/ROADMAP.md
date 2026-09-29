@@ -15,22 +15,55 @@
 
 ---
 
-## 📊 Project Status (2026-09-27)
+## 📊 Project Status (2026-09-29)
+
+> ⚠️ **This table and every `⏳` below it are stale.** They were written
+> 2026-09-27 and describe a pre-Phase-0 greenfield project. The actual state is
+> recorded in `USER_SESSION.md` and summarised in COMPLETED below. Treat the
+> P0–P5 task tables as un-maintained intent, not as status.
 
 | Aspect | Detail |
 |--------|--------|
-| **Backend** | Laravel 11 (API only), PHP 8.3, PostgreSQL 16, Redis 7 — **not yet initialized** |
-| **Frontend (Web)** | React 18 + TypeScript, Vite, TanStack Query, Zustand, Tailwind CSS — **not yet initialized** |
-| **Frontend (Mobile)** | Ionic React + Capacitor (same codebase as web where possible) — **Phase 2** |
-| **Database** | PostgreSQL (planned) |
-| **Development stage** | **Pre-Phase 0** — project setup pending |
-| **Current work** | Awaiting user confirmation to begin Phase 0 implementation |
+| **Backend** | Laravel 11 (API only), Passport, Horizon, SQLite (dev) / Postgres 16 (docker) |
+| **Frontend (Web)** | React 19 + Vite + TanStack Query + Tailwind, `frontend/react/` |
+| **Frontend (Mobile)** | Ionic React + Capacitor — **not started, directory does not exist** |
+| **Database** | 8 domain tables migrated; `categories` / `transactions` / `budgets` have **no model, controller or route** |
+| **Working endpoints** | `auth/*`, `portfolio`, `wallets/*`, `chains` (10 routes) |
+| **Dead frontend** | `/settings/*`, `/budget/*`, `/alerts/*` call ~25 routes that do not exist |
+| **Build** | `npm run build` red — 2 pre-existing TS errors in unused settings components |
+| **Current work** | Add-wallet flow (done, below). Next: UI/UX design pass, per user decision. |
 
 ---
 
 ## ✅ COMPLETED
 
-*None yet — greenfield project.*
+### 2026-09-29 — Add-wallet flow (P0, blocking: nothing else in the UI works without it)
+
+| # | Task | Status |
+|---|------|--------|
+| 1 | `GET /api/chains` endpoint (`ChainController`) — the empty chain dropdown was a **404, not a UI bug** | ✅ |
+| 2 | `WalletController::index` returns `chain` + per-wallet `balances[]`, fixing "No balances found" forever | ✅ |
+| 3 | Fix `chain` vs `chain_id` payload mismatch that would have 422'd every add | ✅ |
+| 4 | Single-source-of-truth chain `<select>` (was dual RHF + local state) | ✅ |
+| 5 | Live per-chain address validation from `chains.address_regex` | ✅ |
+| 6 | `CHAIN_ICONS` completed 7 → 11 chains (USER_SESSION item 3) | ✅ |
+| 7 | On-demand sync moved off the request path → `SyncWalletJob`, 202 + polling | ✅ |
+| 8 | `throttle:12,1` on the sync route (it previously had no limit at all) | ✅ |
+
+**Security decisions taken here (security > functionality, per the top rule):**
+- `ChainController` returns an **explicit whitelist**, not `$chain->toArray()`.
+  Verified: `toArray()` exposes `rpc_urls`, which is infrastructure detail.
+- The global `prices:refresh` was dropped from the on-demand sync. One user
+  clicking a button was refreshing every token in the install.
+- The job payload was verified to carry **only the wallet UUID** — the
+  plaintext address never enters the `jobs` table.
+
+### Carried in from previous sessions
+
+- 11 chains live behind 8 chain services, 5-min scheduled sync, CoinGecko pricing.
+- Auth fixed: register/login/signup were broken by a Sanctum-vs-Passport
+  `createToken()` mismatch. Tokens are **opaque Passport PATs, not JWTs**.
+- Portfolio dashboard showing live balances and live CoinGecko prices.
 
 ---
 
