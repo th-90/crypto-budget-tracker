@@ -1,8 +1,8 @@
 import { TrendingUp, Loader2, RefreshCw, AlertTriangle } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../../../features/auth/api'
-import { formatCurrency, formatCompactNumber, formatRelativeTime } from '../../../shared/utils/cn'
-import { cn } from '../../../shared/utils/cn'
+import { formatCurrency, formatCompactNumber, formatRelativeTime, cn } from '../../../shared/utils/cn'
+import { TokenLogo } from '../../../shared/components/TokenLogo'
 
 interface PortfolioData {
   total_usd: number
@@ -88,6 +88,12 @@ export function DashboardPage() {
     .sort((a, b) => b.balance_usd - a.balance_usd)
     .slice(0, 10)
 
+  // A portfolio can legitimately total $0 — a wallet whose balances have not
+  // synced yet, or one holding only dust. Dividing by it renders "NaN%" in the
+  // chain cards, the allocation bar width, and the holdings table.
+  const pct = (value: number) =>
+    portfolio.total_usd > 0 ? (value / portfolio.total_usd) * 100 : 0
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -164,7 +170,7 @@ export function DashboardPage() {
               <div className="flex items-center justify-between mb-2">
                 <span className="font-medium capitalize">{chain}</span>
                 <span className="text-sm text-muted-foreground">
-                  {((chainData.total_usd / portfolio.total_usd) * 100).toFixed(1)}%
+                  {pct(chainData.total_usd).toFixed(1)}%
                 </span>
               </div>
               <div className="text-2xl font-bold tabular-nums">
@@ -173,7 +179,7 @@ export function DashboardPage() {
               <div className="h-2 bg-muted rounded-full mt-3 overflow-hidden">
                 <div
                   className="h-full bg-primary-600 rounded-full transition-all duration-500"
-                  style={{ width: `${(chainData.total_usd / portfolio.total_usd) * 100}%` }}
+                  style={{ width: `${pct(chainData.total_usd)}%` }}
                 />
               </div>
             </div>
@@ -203,15 +209,7 @@ export function DashboardPage() {
                 <tr key={`${token.chain}-${token.contract_address || 'native'}`} className="hover:bg-muted/50">
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3">
-                      {token.logo_url ? (
-                        <img src={token.logo_url} alt="" className="h-6 w-6 rounded-full" />
-                      ) : (
-                        <div className="h-6 w-6 rounded-full bg-primary-100 dark:bg-primary-900 flex items-center justify-center">
-                          <span className="text-xs font-medium text-primary-700 dark:text-primary-300">
-                            {token.symbol.slice(0, 2).toUpperCase()}
-                          </span>
-                        </div>
-                      )}
+                      <TokenLogo symbol={token.symbol} logoUrl={token.logo_url} size="md" />
                       <div>
                         <p className="font-medium">{token.symbol}</p>
                         <p className="text-xs text-muted-foreground capitalize">{token.chain}</p>
@@ -228,7 +226,7 @@ export function DashboardPage() {
                     {formatCurrency(token.balance_usd)}
                   </td>
                   <td className="px-4 py-3 text-right text-sm text-muted-foreground">
-                    {((token.balance_usd / portfolio.total_usd) * 100).toFixed(2)}%
+                    {pct(token.balance_usd).toFixed(2)}%
                   </td>
                 </tr>
               ))}

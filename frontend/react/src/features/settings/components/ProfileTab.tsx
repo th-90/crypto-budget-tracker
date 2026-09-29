@@ -37,7 +37,9 @@ export function ProfileTab() {
   const profileQuery = useProfile()
   const updateMutation = useUpdateProfile(refreshUser)
 
-  const [serverError, setServerError] = useState<unknown>(null)
+  // TanStack Query types a mutation's error as `Error | null`. Declaring this
+  // `unknown` made the render below an invalid ReactNode assignment.
+  const [serverError, setServerError] = useState<Error | null>(null)
 
   const {
     register,

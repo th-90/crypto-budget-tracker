@@ -13,7 +13,6 @@ const THEME_OPTIONS = [
   { value: 'system', label: 'System', icon: Monitor, color: 'text-green-500' },
 ] as const
 
-type ThemeChoice = (typeof THEME_OPTIONS)[number]['value']
 type Density = 'comfortable' | 'compact'
 
 export function AppearanceTab() {
@@ -29,7 +28,10 @@ export function AppearanceTab() {
         </h3>
         <div className="grid gap-4 grid-cols-3" role="radiogroup" aria-labelledby="appearance-theme-heading">
           {THEME_OPTIONS.map((option) => {
-            const isSelected = option.value === theme || (option.value === 'system' && false)
+            // Plain equality: the 'system' branch below is a no-op that could
+            // never evaluate true, so the OR made the System tile permanently
+            // unreachable as a selected state.
+            const isSelected = option.value === theme
             return (
               <button
                 key={option.value}
