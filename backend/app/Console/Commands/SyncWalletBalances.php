@@ -15,6 +15,7 @@ use App\Services\TaostatsService;
 use App\Services\KoiosRpcService;
 use App\Services\BlockscoutService;
 use App\Services\CoinGeckoService;
+use App\Services\SyncErrorSanitiser;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
@@ -107,16 +108,32 @@ class SyncWalletBalances extends Command
                 'sync_error_at' => null,
             ]);
         } catch (\Throwable $e) {
+            // Sanitise ONCE, for all three sinks, and never let the raw
+            // message leave the process. The chain adapters format the full
+            // request URL into their error text (BitcoinRpcService.php:111,
+            // InjectiveRpcService.php:102/108/115, TaostatsService.php:72-74)
+            // and the address is in that URL, so the previous version of this
+            // catch wrote a plaintext wallet address into the DB column, the
+            // log and the API response. The raw message is dropped from the
+            // log too rather than kept "server-side only":
+            // project-docs/AGENTS.md:93 says never to log a decrypted address,
+            // and a scheduler or queue worker writing to stdout is still a log.
+            // The wallet id and chain id below are how an operator finds the
+            // wallet that failed; the address itself stays in
+            // address_encrypted and nowhere else.
+            $reason = (new SyncErrorSanitiser())->sanitise($e->getMessage());
+
             Log::warning('wallet sync failed', [
                 'wallet_id' => $wallet->id,
-                'chain' => $chain->id,
-                'error' => $e->getMessage(),
+                'chain'     => $chain->id,
+                'exception' => $e::class,
+                'error'     => $reason,
             ]);
 
-            $this->error("  wallet {$wallet->id} ({$chain->id}): {$e->getMessage()}");
+            $this->error("  wallet {$wallet->id} ({$chain->id}): {$reason}");
 
             $wallet->update([
-                'sync_error' => $e->getMessage(),
+                'sync_error' => $reason,
                 'sync_error_at' => now(),
             ]);
         }
